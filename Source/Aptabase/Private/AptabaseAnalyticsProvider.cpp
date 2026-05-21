@@ -65,7 +65,7 @@ bool FAptabaseAnalyticsProvider::StartSession(const TArray<FAnalyticsEventAttrib
 	const int64 EpochInSeconds = FDateTime::UtcNow().ToUnixTimestamp();
 	const int Random = FMath::RandRange(0, 99999999);
 	const FString RandomString = FString::Printf(TEXT("%08d"), Random);
-	SessionId = FString::Printf(TEXT("%lld%s"), EpochInSeconds, *RandomString);
+	SessionId = FString::Printf(TEXT("%lld-%s"), EpochInSeconds, *RandomString);
 
 	bHasActiveSession = true;
 	return true;
@@ -171,25 +171,41 @@ void FAptabaseAnalyticsProvider::RecordEventInternal(const FString& EventName, c
 
 void FAptabaseAnalyticsProvider::SendEventsNow(const TArray<FAptabaseEventPayload>& EventPayloads)
 {
-	TArray<TSharedPtr<FJsonValue>> Events;
-
-	UE_LOG(LogAptabase, VeryVerbose, TEXT("Sending batch containing:"));
-	for (const FAptabaseEventPayload& EventPayload : EventPayloads)
+	if (EventPayloads.Num() == 0)
 	{
-		UE_LOG(LogAptabase, VeryVerbose, TEXT("Event: %s"), *EventPayload.EventName);
-		const TSharedPtr<FJsonObject>& JsonPayload = EventPayload.ToJsonObject();
-
-		Events.Add(MakeShared<FJsonValueObject>(JsonPayload));
+		return;
 	}
 
 	const UAptabaseSettings* Settings = GetDefault<UAptabaseSettings>();
 
 	const FString RequestUrl = FString::Printf(TEXT("%s/api/v0/events"), *Settings->GetApiUrl());
 
-	FString RequestJsonPayload;
+	FString RequestJsonPayload = TEXT("[");
+	bool bFirst = true;
 
-	const TSharedRef<TJsonWriter<>> JsonWriter = TJsonWriterFactory<>::Create(&RequestJsonPayload, 0);
-	FJsonSerializer::Serialize(Events, JsonWriter);
+	UE_LOG(LogAptabase, VeryVerbose, TEXT("Sending batch containing:"));
+	for (const FAptabaseEventPayload& EventPayload : EventPayloads)
+	{
+		UE_LOG(LogAptabase, VeryVerbose, TEXT("Event: %s"), *EventPayload.EventName);
+
+		const TSharedPtr<FJsonObject> JsonPayload = EventPayload.ToJsonObject();
+		if (!JsonPayload.IsValid())
+		{
+			continue;
+		}
+
+		FString OnePayload;
+		const TSharedRef<TJsonWriter<>> EventWriter = TJsonWriterFactory<>::Create(&OnePayload);
+		FJsonSerializer::Serialize(JsonPayload.ToSharedRef(), EventWriter);
+
+		if (!bFirst)
+		{
+			RequestJsonPayload += TEXT(",");
+		}
+		RequestJsonPayload += OnePayload;
+		bFirst = false;
+	}
+	RequestJsonPayload += TEXT("]");
 
 	const FHttpRequestRef HttpRequest = FHttpModule::Get().CreateRequest();
 	HttpRequest->SetVerb("POST");
@@ -228,30 +244,4 @@ void FAptabaseAnalyticsProvider::OnEventsRecoded(FHttpRequestPtr Request, FHttpR
 	}
 
 	UE_LOG(LogAptabase, VeryVerbose, TEXT("Event recorded successfully."));
-}
-
-void FAptabaseAnalyticsProvider::SetDefaultEventAttributes(TArray<FAnalyticsEventAttribute>&& Attributes)
-{
-	DefaultEventAttributes = MoveTemp(Attributes);
-}
-
-TArray<FAnalyticsEventAttribute> FAptabaseAnalyticsProvider::GetDefaultEventAttributesSafe() const
-{
-	return DefaultEventAttributes;
-}
-
-int32 FAptabaseAnalyticsProvider::GetDefaultEventAttributeCount() const
-{
-	return DefaultEventAttributes.Num();
-}
-
-FAnalyticsEventAttribute FAptabaseAnalyticsProvider::GetDefaultEventAttribute(int AttributeIndex) const
-{
-	if (DefaultEventAttributes.IsValidIndex(AttributeIndex))
-	{
-		return DefaultEventAttributes[AttributeIndex];
-	}
-	
-	UE_LOG(LogAptabase, Warning, TEXT("Requested default event attribute index %d is out of bounds (count: %d)"), AttributeIndex, DefaultEventAttributes.Num());
-	return FAnalyticsEventAttribute();
 }

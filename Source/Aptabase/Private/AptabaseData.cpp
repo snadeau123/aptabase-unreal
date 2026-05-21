@@ -8,6 +8,11 @@ TSharedPtr<FJsonObject> FAptabaseEventPayload::ToJsonObject() const
 
 	for (const FExtendedAnalyticsEventAttribute& Attribute : EventAttributes)
 	{
+		if (Attribute.Key.IsEmpty())
+		{
+			continue;
+		}
+
 		const auto& AttributeValue = Attribute.Value;
 
 		if (AttributeValue.IsType<double>())
